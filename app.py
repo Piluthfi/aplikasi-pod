@@ -4,255 +4,225 @@ import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 import re
 import pdfplumber
-import tempfile
-import os
+import io
+import json
 from datetime import datetime
 
 # --- KONFIGURASI HALAMAN ---
 st.set_page_config(page_title="Sistem Otomatisasi POD", page_icon="📄", layout="wide")
 
-# --- FUNGSI KONEKSI GOOGLE SHEETS ---
-@st.cache_resource
-def init_gspread(cert_file_path):
-    """Menginisialisasi koneksi ke Google Sheets menggunakan file JSON kredensial."""
-    scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/auth/drive']
-    creds = ServiceAccountCredentials.from_json_keyfile_name(cert_file_path, scope)
-    client = gspread.authorize(creds)
-    return client
+# --- INISIALISASI SESSION STATE ---
+# Ini mencegah JSON dan koneksi hilang saat halaman me-refresh
+if 'gspread_client' not in st.session_state:
+    st.session_state.gspread_client = None
+if 'creds_uploaded' not in st.session_state:
+    st.session_state.creds_uploaded = False
 
+# --- FUNGSI BANTUAN ---
 def extract_sheet_id(url):
-    """Mengekstrak ID Spreadsheet dari link URL."""
     match = re.search(r'/d/([a-zA-Z0-9-_]+)', url)
-    if match:
-        return match.group(1)
-    return None
+    return match.group(1) if match else None
 
-# --- FUNGSI EKSTRAKSI PDF ---
-def process_pdf(pdf_file):
-    """Membaca PDF dan mencari No Penyerahan serta daftar Resi."""
+def process_pdf(pdf_bytes):
     no_penyerahan = None
     list_resi = []
     
-    # Simpan file upload sementara agar bisa dibaca pdfplumber
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-        tmp.write(pdf_file.getvalue())
-        tmp_path = tmp.name
+    # Menggunakan io.BytesIO agar tidak perlu simpan file fisik (Cloud-friendly)
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        for page in pdf.pages:
+            text = page.extract_text()
+            if text:
+                if not no_penyerahan:
+                    match_por = re.search(r'(POR[A-Z0-9]+)', text)
+                    if match_por:
+                        no_penyerahan = match_por.group(1)
+                matches_resi = re.findall(r'\b(\d{15,16})\b', text)
+                list_resi.extend(matches_resi)
+                
+    return no_penyerahan, list(set(list_resi))
 
-    try:
-        with pdfplumber.open(tmp_path) as pdf:
-            for page in pdf.pages:
-                text = page.extract_text()
-                if text:
-                    # Cari No Penyerahan (Asumsi format POR diikuti huruf/angka)
-                    # Berdasarkan contoh: PORKRW263969882
-                    if not no_penyerahan:
-                        match_por = re.search(r'(POR[A-Z0-9]+)', text)
-                        if match_por:
-                            no_penyerahan = match_por.group(1)
-                    
-                    # Cari Resi (Asumsi angka berurutan 15-16 digit, misal: 1009300902005830)
-                    matches_resi = re.findall(r'\b(\d{15,16})\b', text)
-                    list_resi.extend(matches_resi)
-    finally:
-        os.remove(tmp_path) # Bersihkan file sementara
+# --- HEADER UI ---
+st.title("📄 Dashboard Otomatisasi POD Kembali")
+st.markdown("---")
+
+# --- BAGIAN 1: KONEKSI & PENGATURAN (Di atas agar jelas) ---
+with st.expander("⚙️ Langkah 1: Pengaturan Sistem & Database (Klik untuk membuka/menutup)", expanded=not st.session_state.creds_uploaded):
+    col_kiri, col_kanan = st.columns(2)
+    
+    with col_kiri:
+        st.markdown("**1. Kredensial Sistem (JSON)**")
+        uploaded_json = st.file_uploader("Upload file Service Account JSON", type=['json'])
         
-    # Hapus duplikat resi jika ada
-    list_resi = list(set(list_resi))
-    return no_penyerahan, list_resi
+        if uploaded_json is not None:
+            try:
+                # Membaca JSON langsung ke memory tanpa simpan file fisik
+                cert_dict = json.load(uploaded_json)
+                scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/auth/drive']
+                creds = ServiceAccountCredentials.from_json_keyfile_dict(cert_dict, scope)
+                st.session_state.gspread_client = gspread.authorize(creds)
+                st.session_state.creds_uploaded = True
+                st.success("✅ Kredensial aktif dan tersimpan di memori!")
+            except Exception as e:
+                st.error(f"Gagal membaca JSON: {e}")
 
-# --- UI UTAMA APLIKASI ---
-st.title("📄 Sistem Perekaman Dokumen POD Kembali")
-st.markdown("Aplikasi web untuk mencocokkan data resi dari dokumen PDF ke Google Spreadsheets.")
+    with col_kanan:
+        st.markdown("**2. Hubungkan ke Spreadsheet**")
+        direktorat = st.selectbox("Pilih Kategori Direktorat:", ["PAUD", "SD", "SMP", "SMA", "SMK", "SLB", "PNFI"])
+        sheet_url = st.text_input("Paste Link URL Google Sheets di sini:")
 
-# --- SIDEBAR: PENGATURAN & KONEKSI ---
-with st.sidebar:
-    st.header("⚙️ Pengaturan Sistem")
-    
-    # 1. Upload Kredensial (Service Account JSON)
-    st.markdown("**1. File Kredensial (JSON)**")
-    cert_file = st.file_uploader("Upload file Service Account JSON", type=['json'])
-    
-    # 2. Pilihan Direktorat
-    st.markdown("**2. Pilih Direktorat**")
-    direktorat = st.selectbox("Kategori Instansi", ["PAUD", "SD", "SMP", "SMA", "SMK", "SLB", "PNFI"])
-    
-    # 3. Input Target Link Spreadsheet
-    st.markdown("**3. Target Database**")
-    sheet_url = st.text_input("Paste Link Google Sheets di sini:")
-    
-    st.info("💡 Pastikan email Service Account sudah di-invite sebagai 'Editor' di link Google Sheets tersebut.")
-
-# --- LOGIKA KONEKSI ---
-client = None
+# --- BAGIAN 2: LOGIKA PEMILIHAN TAB/WORKSHEET (PENTING!) ---
 sheet = None
 df_sheet = None
+col_resi = None
+headers = []
 
-if cert_file and sheet_url:
-    try:
-        # Simpan sementara file kredensial untuk gspread
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".json") as tmp_cert:
-            tmp_cert.write(cert_file.getvalue())
-            tmp_cert_path = tmp_cert.name
+if st.session_state.gspread_client and sheet_url:
+    sheet_id = extract_sheet_id(sheet_url)
+    if sheet_id:
+        try:
+            spreadsheet = st.session_state.gspread_client.open_by_key(sheet_id)
+            # Mengambil SEMUA nama tab yang ada di file Sheets tersebut
+            list_worksheets = [ws.title for ws in spreadsheet.worksheets()]
             
-        client = init_gspread(tmp_cert_path)
-        sheet_id = extract_sheet_id(sheet_url)
-        
-        if sheet_id:
-            # Buka worksheet pertama (index 0)
-            sheet = client.open_by_key(sheet_id).sheet1
-            # Ambil semua data dan ubah ke Pandas DataFrame
-            data = sheet.get_all_records()
-            if data:
-                df_sheet = pd.DataFrame(data)
-                st.success(f"✅ Terhubung ke Database {direktorat}! Ditemukan {len(df_sheet)} baris data.")
+            st.markdown("### 📌 Langkah 2: Pilih Worksheet Target")
+            # User HARUS memilih tab yang benar agar tidak salah sasaran (Misal salah nulis ke Tab SD padahal milih SMP)
+            selected_ws = st.selectbox("Data berada di Tab/Worksheet mana?", list_worksheets, 
+                                     index=list_worksheets.index(direktorat) if direktorat in list_worksheets else 0)
+            
+            # Membuka spesifik Tab yang dipilih
+            sheet = spreadsheet.worksheet(selected_ws)
+            all_values = sheet.get_all_values()
+            
+            if len(all_values) > 1:
+                # Normalisasi Header
+                headers = [str(h).strip().upper() for h in all_values[0]]
+                
+                # Membuat DataFrame dan menyisipkan Nomor Baris Asli Google Sheets (Sangat penting agar data tidak nyasar)
+                df_sheet = pd.DataFrame(all_values[1:], columns=headers)
+                df_sheet['_GS_ROW_NUM'] = range(2, len(df_sheet) + 2) # Baris di gspread mulai dari 1, data mulai di baris 2
+                
+                st.success(f"✅ Terhubung ke Tab **'{selected_ws}'**. Total data: {len(df_sheet)} baris.")
             else:
-                st.warning("Spreadsheet terhubung, tapi datanya masih kosong.")
-        else:
-            st.error("Link Google Sheets tidak valid. Pastikan formatnya benar.")
-            
-    except Exception as e:
-        st.error(f"Gagal terhubung ke Google Sheets: {e}")
+                st.warning("Worksheet ini masih kosong atau tidak memiliki header.")
+        except Exception as e:
+            st.error(f"Gagal memuat Spreadsheet. Pastikan email Service Account sudah dijadikan Editor. Error: {e}")
 
-# --- TABS MENU UTAMA ---
-if df_sheet is not None:
-    tab1, tab2 = st.tabs(["📁 Mode Upload Batch (PDF)", "🔍 Mode Edit Manual (Per Resi)"])
+# --- BAGIAN 3: PROSES UTAMA ---
+if df_sheet is not None and not df_sheet.empty:
+    # Cari tahu mana kolom Resi
+    if 'RESI' in headers:
+        col_resi = 'RESI'
+    elif len(headers) > 1:
+        col_resi = headers[1] # Fallback asumsi resi di kolom ke-2
+    else:
+        st.error("Kolom RESI tidak ditemukan di Spreadsheet.")
+        st.stop()
+        
+    df_sheet[col_resi] = df_sheet[col_resi].astype(str).str.strip()
 
-    # ==========================================
-    # TAB 1: UPLOAD BATCH VIA PDF
-    # ==========================================
+    tab1, tab2 = st.tabs(["🚀 Mode Ekstraksi PDF (Batch)", "🔍 Mode Edit Manual (Per Resi)"])
+
+    # ================= TAB 1: UPLOAD PDF =================
     with tab1:
-        st.subheader("Otomatisasi Ekstraksi PDF")
-        uploaded_pdf = st.file_uploader("Upload file dokumen PDF dari TMS", type=['pdf'])
+        st.markdown("### Ekstraksi Otomatis dari PDF TMS")
+        uploaded_pdf = st.file_uploader("Pilih file PDF Dokumen POD", type=['pdf'])
         
         if uploaded_pdf:
-            with st.spinner('Mengekstrak data dari PDF...'):
-                no_por, resi_list = process_pdf(uploaded_pdf)
+            with st.spinner('Membaca dokumen PDF...'):
+                pdf_bytes = uploaded_pdf.getvalue()
+                no_por, resi_list = process_pdf(pdf_bytes)
             
-            st.write(f"**No. Penyerahan Ditemukan:** `{no_por if no_por else 'Tidak Terdeteksi'}`")
-            st.write(f"**Jumlah Resi Ditemukan:** `{len(resi_list)} resi`")
+            st.info(f"**Hasil Deteksi PDF:** No Penyerahan `[{no_por or 'Tidak ditemukan'}]` | Ditemukan `{len(resi_list)}` resi.")
             
             if resi_list:
-                # Filter DataFrame Sheets yang resinya cocok dengan yang ada di PDF
-                # Pastikan tipe data kolom RESI sama (string) agar bisa dicocokkan
-                df_sheet.columns = df_sheet.columns.str.strip().str.upper() # Normalisasi nama kolom
-                col_resi = 'RESI' if 'RESI' in df_sheet.columns else df_sheet.columns[1] # Fallback jika nama kolom beda
-                
-                df_sheet[col_resi] = df_sheet[col_resi].astype(str).str.strip()
-                
-                # Cari baris yang cocok
+                # Cocokkan resi
                 matched_df = df_sheet[df_sheet[col_resi].isin(resi_list)].copy()
                 
                 if not matched_df.empty:
-                    st.markdown("### 📝 Review & Edit Data Sebelum Disimpan")
-                    st.info("Kamu bisa mengedit langsung tabel di bawah ini. Ubah status, tanggal, atau perbaiki teks.")
+                    st.markdown("#### 📝 Review & Koreksi Data")
+                    st.caption("Tabel di bawah ini dapat diedit langsung. Silakan sesuaikan jika ada yang kurang.")
                     
-                    # Otomatis isi kolom yang kosong
+                    # Otomatis isi data jika kolom tersedia
                     today_date = datetime.now().strftime("%Y-%m-%d")
-                    
                     if 'NOMOR PENYERAHAN' in matched_df.columns and no_por:
                         matched_df['NOMOR PENYERAHAN'] = no_por
                     if 'STATUS' in matched_df.columns:
-                        matched_df['STATUS'] = "Done" # Default dropdown value
+                        matched_df['STATUS'] = "Done"
                     if 'TANGGAL' in matched_df.columns:
                         matched_df['TANGGAL'] = today_date
                     if 'DIREKTORAT' in matched_df.columns:
                         matched_df['DIREKTORAT'] = direktorat
 
-                    # Tampilkan Data Editor (Tabel Interaktif)
-                    edited_df = st.data_editor(matched_df, use_container_width=True, num_rows="dynamic")
+                    # Hapus kolom _GS_ROW_NUM dari tampilan editor agar rapi
+                    display_cols = [c for c in matched_df.columns if c != '_GS_ROW_NUM']
+                    edited_df = st.data_editor(matched_df[display_cols], use_container_width=True)
                     
-                    if st.button("💾 Konfirmasi & Update ke Google Sheets", type="primary"):
-                        with st.spinner("Memperbarui Google Sheets..."):
-                            # Logic untuk update baris per baris ke Sheets
-                            try:
-                                # Mencari baris asli di spreadsheet
-                                all_values = sheet.get_all_values()
-                                headers = [h.strip().upper() for h in all_values[0]]
-                                resi_index = headers.index(col_resi)
+                    if st.button("💾 Simpan ke Google Sheets", type="primary", use_container_width=True):
+                        progress_bar = st.progress(0)
+                        status_text = st.empty()
+                        
+                        try:
+                            total_rows = len(edited_df)
+                            for i, (index, row) in enumerate(edited_df.iterrows()):
+                                # Ambil nomor baris asli dari dataframe yang di-match sebelumnya
+                                gs_row = matched_df.loc[index, '_GS_ROW_NUM'] 
                                 
-                                updates_made = 0
-                                for index, row in edited_df.iterrows():
-                                    resi_target = str(row[col_resi])
-                                    # Cari resi ini ada di baris ke berapa di Sheets (Ingat index + 1 karena header, dan +1 lagi karena list index 0)
-                                    for row_num, sheet_row in enumerate(all_values[1:], start=2):
-                                        if str(sheet_row[resi_index]).strip() == resi_target:
-                                            # Update per cell sesuai kolom yang ada di editor
-                                            for col_name in edited_df.columns:
-                                                if col_name in headers:
-                                                    col_idx = headers.index(col_name) + 1
-                                                    new_val = str(row[col_name])
-                                                    sheet.update_cell(row_num, col_idx, new_val)
-                                            updates_made += 1
-                                            break # Lanjut ke resi berikutnya
-                                            
-                                st.success(f"✅ Sukses memperbarui {updates_made} resi di database {direktorat}!")
-                            except Exception as e:
-                                st.error(f"Terjadi kesalahan saat menyimpan: {e}")
+                                # Update per cell
+                                for col_name in display_cols:
+                                    col_idx = headers.index(col_name) + 1
+                                    new_val = str(row[col_name]).strip()
+                                    if new_val.lower() != 'nan': # Cegah masukin tulisan 'nan'
+                                        sheet.update_cell(int(gs_row), int(col_idx), new_val)
+                                
+                                # Update Progress UI
+                                progress_bar.progress((i + 1) / total_rows)
+                                status_text.text(f"Menyimpan data {i+1} dari {total_rows}...")
+                                
+                            st.success(f"🎉 Berhasil menyimpan {total_rows} resi ke Worksheet '{selected_ws}'!")
+                            st.toast('Pembaruan Berhasil!', icon='✅')
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan ke sistem: {e}")
                 else:
-                    st.warning("Resi yang ada di PDF tidak ditemukan di Spreadsheet ini. Pastikan link Google Sheets sudah sesuai direktoratnya.")
+                    st.warning("⚠️ Tidak ada resi di PDF ini yang cocok dengan data di Spreadsheet.")
 
 
-    # ==========================================
-    # TAB 2: EDIT MANUAL PER RESI
-    # ==========================================
+    # ================= TAB 2: MANUAL =================
     with tab2:
-        st.subheader("Pencarian & Edit Tunggal")
-        search_resi = st.text_input("Masukkan Nomor Resi:")
+        st.markdown("### Pencarian Spesifik")
+        search_resi = st.text_input("🔍 Ketik Nomor Resi / No POD:")
         
         if search_resi:
-            df_sheet.columns = df_sheet.columns.str.strip().str.upper()
-            col_resi = 'RESI' if 'RESI' in df_sheet.columns else df_sheet.columns[1]
-            df_sheet[col_resi] = df_sheet[col_resi].astype(str).str.strip()
-            
-            result_df = df_sheet[df_sheet[col_resi] == search_resi.strip()]
+            result_df = df_sheet[df_sheet[col_resi].str.contains(search_resi.strip(), case=False, na=False)]
             
             if not result_df.empty:
-                st.write("Data ditemukan. Silakan perbarui detail di bawah:")
+                st.markdown(f"**Ditemukan {len(result_df)} data:**")
                 
-                # Buat form dinamis berdasarkan kolom
-                with st.form("manual_edit_form"):
+                with st.form("form_manual_update"):
                     row_data = result_df.iloc[0].to_dict()
+                    gs_row_target = row_data['_GS_ROW_NUM']
                     updated_data = {}
                     
-                    col1, col2 = st.columns(2)
+                    col_a, col_b = st.columns(2)
                     for i, (key, val) in enumerate(row_data.items()):
-                        # Bagi input menjadi 2 kolom agar rapi
-                        with col1 if i % 2 == 0 else col2:
-                            # Jika kolom status, jadikan dropdown
+                        if key == '_GS_ROW_NUM': continue
+                        
+                        with col_a if i % 2 == 0 else col_b:
                             if key == 'STATUS':
                                 options = ["", "Done", "Pending", "Return"]
                                 default_idx = options.index(val) if val in options else 0
                                 updated_data[key] = st.selectbox(key, options, index=default_idx)
                             elif key == 'DIREKTORAT':
-                                options = ["PAUD", "SD", "SMP", "SMA", "SMK", "SLB", "PNFI"]
-                                default_idx = options.index(val) if val in options else options.index(direktorat)
-                                updated_data[key] = st.selectbox(key, options, index=default_idx)
-                            elif key == 'TANGGAL':
-                                current_date = datetime.now().strftime("%Y-%m-%d")
-                                updated_data[key] = st.text_input(key, value=val if val else current_date)
+                                updated_data[key] = st.text_input(key, value=direktorat)
                             else:
-                                updated_data[key] = st.text_input(key, value=val)
+                                # Konversi 'nan' dari pandas menjadi kosong
+                                clean_val = "" if pd.isna(val) else str(val)
+                                updated_data[key] = st.text_input(key, value=clean_val)
                                 
-                    submitted = st.form_submit_button("Simpan Perubahan")
-                    
-                    if submitted:
-                        with st.spinner("Menyimpan ke Google Sheets..."):
-                            try:
-                                all_values = sheet.get_all_values()
-                                headers = [h.strip().upper() for h in all_values[0]]
-                                resi_index = headers.index(col_resi)
-                                
-                                for row_num, sheet_row in enumerate(all_values[1:], start=2):
-                                    if str(sheet_row[resi_index]).strip() == search_resi:
-                                        for k, v in updated_data.items():
-                                            if k in headers:
-                                                col_idx = headers.index(k) + 1
-                                                sheet.update_cell(row_num, col_idx, str(v))
-                                        st.success("✅ Data berhasil diperbarui!")
-                                        break
-                            except Exception as e:
-                                st.error(f"Gagal memperbarui: {e}")
+                    if st.form_submit_button("Simpan Perubahan Tunggal", type="primary"):
+                        with st.spinner("Mengupdate data..."):
+                            for k, v in updated_data.items():
+                                col_idx = headers.index(k) + 1
+                                sheet.update_cell(int(gs_row_target), int(col_idx), str(v))
+                            st.success("✅ Data spesifik berhasil diperbarui!")
             else:
-                st.error("Nomor Resi tidak ditemukan di database ini.")
-else:
-    st.info("👈 Silakan unggah Kredensial JSON dan masukkan Target Link Google Sheets di menu sebelah kiri terlebih dahulu.")
+                st.error("Nomor Resi tidak ditemukan di Tab ini.")
