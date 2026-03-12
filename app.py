@@ -14,17 +14,19 @@ st.set_page_config(page_title="Sistem POD Premium", page_icon="🚀", layout="wi
 # --- CUSTOM CSS UI/UX ---
 st.markdown("""
 <style>
-    /* Styling Tombol */
+    /* Styling Dasar */
     .stButton>button { border-radius: 8px; font-weight: 600; transition: all 0.3s ease; }
     .stButton>button:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
-    
-    /* Styling Input */
     .stTextInput>div>div>input, .stSelectbox>div>div>div, .stTextArea>div>textarea { border-radius: 8px !important; }
     
     /* Header Container */
-    .main-header { background: linear-gradient(135deg, #0b5394, #3d85c6); padding: 20px; border-radius: 12px; color: white; margin-bottom: 25px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
-    .main-header h1 { color: white; margin: 0; font-size: 2.2rem; }
+    .main-header { background: linear-gradient(135deg, #1e3c72, #2a5298); padding: 25px; border-radius: 12px; color: white; margin-bottom: 25px; box-shadow: 0 8px 20px rgba(0,0,0,0.15); }
+    .main-header h1 { color: white; margin: 0; font-size: 2.5rem; text-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
     .main-header p { color: #e0e0e0; margin: 5px 0 0 0; font-size: 1.1rem; }
+    
+    /* Tombol Simpan Raksasa (Pulse Effect) */
+    .btn-save>button { background: linear-gradient(90deg, #ff416c, #ff4b2b) !important; color: white !important; font-size: 1.2rem !important; padding: 15px !important; box-shadow: 0 0 15px rgba(255, 65, 108, 0.4); animation: pulse 2s infinite; }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 65, 108, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(255, 65, 108, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 65, 108, 0); } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -41,7 +43,6 @@ def extract_sheet_id(url):
     return match.group(1) if match else None
 
 def extract_numbers(text):
-    """Ekstrak Resi (15-16 digit) dan NPSN (8 digit) dari teks acak"""
     resi_list = re.findall(r'\b(\d{15,16})\b', text)
     npsn_list = re.findall(r'\b(\d{8})\b', text)
     return list(set(resi_list + npsn_list))
@@ -59,12 +60,26 @@ def process_pdf(pdf_bytes):
                 list_angka.extend(extract_numbers(text))
     return no_penyerahan, list(set(list_angka))
 
+def identify_columns(headers):
+    """Mencari kolom spesifik. Jika ada duplikat (misal Status & STATUS), ambil yang paling KANAN [-1]"""
+    headers_upper = [str(h).upper().strip() for h in headers]
+    
+    # Pencarian cerdas (prioritas kanan)
+    por_cols = [h for h in headers if str(h).upper().strip() in ['NOMOR PENYERAHAN', 'NO PENYERAHAN', 'NO. PENYERAHAN']]
+    status_cols = [h for h in headers if str(h).upper().strip() == 'STATUS']
+    tgl_cols = [h for h in headers if str(h).upper().strip() in ['TANGGAL', 'TANGGAL POR', 'TGL']]
+    
+    col_no_por = por_cols[-1] if por_cols else None
+    col_status = status_cols[-1] if status_cols else None
+    col_tgl = tgl_cols[-1] if tgl_cols else None
+    
+    return col_no_por, col_status, col_tgl
+
 # --- SIDEBAR: PENGATURAN KONEKSI ---
 with st.sidebar:
-    st.image("https://cdn-icons-png.flaticon.com/512/2912/2912764.png", width=60)
-    st.markdown("### ⚙️ Koneksi Database")
+    st.markdown("### ⚙️ Engine Database")
     
-    uploaded_json = st.file_uploader("1. Upload JSON Kredensial", type=['json'])
+    uploaded_json = st.file_uploader("1. Kredensial JSON", type=['json'])
     if uploaded_json is not None:
         try:
             cert_dict = json.load(uploaded_json)
@@ -72,18 +87,18 @@ with st.sidebar:
             creds = ServiceAccountCredentials.from_json_keyfile_dict(cert_dict, scope)
             st.session_state.gspread_client = gspread.authorize(creds)
             st.session_state.creds_uploaded = True
-            st.success("✅ JSON Terbaca!")
+            st.success("✅ Terautentikasi!")
         except Exception as e:
             st.error("JSON Tidak Valid.")
 
-    direktorat = st.selectbox("2. Pilih Kategori", ["PAUD", "SD", "SMP", "SMA", "SMK", "SLB", "PNFI"])
-    sheet_url = st.text_input("3. URL Google Sheets")
+    direktorat = st.selectbox("2. Direktorat / Instansi", ["PAUD", "SD", "SMP", "SMA", "SMK", "SLB", "PNFI"])
+    sheet_url = st.text_input("3. URL Spreadsheet Tujuan")
 
 # --- UI HEADER UTAMA ---
 st.markdown("""
 <div class="main-header">
-    <h1>🚀 Sistem Perekaman POD Kembali</h1>
-    <p>Otomatisasi verifikasi resi, input massal, dan integrasi Google Sheets cerdas.</p>
+    <h1>🚀 Sistem Engine POD 2.0</h1>
+    <p>Otomatisasi Verifikasi Resi, Batch Upload, dan Integrasi Google Sheets Tanpa Batas.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -99,7 +114,7 @@ if st.session_state.gspread_client and sheet_url:
             spreadsheet = st.session_state.gspread_client.open_by_key(sheet_id)
             list_worksheets = [ws.title for ws in spreadsheet.worksheets()]
             
-            selected_ws = st.sidebar.selectbox("4. Pilih Tab Data", list_worksheets, 
+            selected_ws = st.sidebar.selectbox("4. Tab Lembar Kerja", list_worksheets, 
                                      index=list_worksheets.index(direktorat) if direktorat in list_worksheets else 0)
             
             sheet = spreadsheet.worksheet(selected_ws)
@@ -112,7 +127,7 @@ if st.session_state.gspread_client and sheet_url:
                 df_sheet = pd.DataFrame(all_values[1:], columns=headers)
                 df_sheet['_GS_ROW_NUM'] = range(2, len(df_sheet) + 2)
                 
-                # Identifikasi Kolom Kunci
+                # Identifikasi Kolom Utama
                 if 'RESI' in headers_upper: col_resi = headers[headers_upper.index('RESI')]
                 if 'NPSN' in headers_upper: col_npsn = headers[headers_upper.index('NPSN')]
                 elif 'NOMOR NPSN' in headers_upper: col_npsn = headers[headers_upper.index('NOMOR NPSN')]
@@ -120,68 +135,61 @@ if st.session_state.gspread_client and sheet_url:
                 df_sheet[col_resi] = df_sheet[col_resi].astype(str).str.strip()
                 if col_npsn: df_sheet[col_npsn] = df_sheet[col_npsn].astype(str).str.strip()
                 
-                st.sidebar.success(f"✅ Terhubung ke Tab '{selected_ws}' ({len(df_sheet)} data)")
+                st.sidebar.success(f"✅ Terhubung ({len(df_sheet)} Data)")
             else:
                 st.sidebar.warning("Data kosong.")
         except Exception as e:
-            st.error(f"Koneksi Ditolak. Pastikan email Service Account sudah jadi Editor. Error: {e}")
+            st.error(f"Koneksi Ditolak. Pastikan email Service Account sudah menjadi Editor. Error: {e}")
 else:
-    st.info("👈 Silakan selesaikan pengaturan di menu sebelah kiri (Sidebar) untuk mulai bekerja.")
+    st.info("👈 Selesaikan pengaturan di menu sebelah kiri untuk memulai mesin.")
 
 # --- PROSES UTAMA ---
 if df_sheet is not None and not df_sheet.empty and col_resi:
     
-    # Tiga Mode Tab UI
-    tab1, tab2, tab3 = st.tabs(["📄 Mode Upload PDF", "📋 Mode Input Massal (Copy-Paste)", "✏️ Mode Edit Tunggal"])
+    tab1, tab2, tab3 = st.tabs(["📄 Modul Auto PDF", "📋 Modul Massal (Copy-Paste)", "✏️ Modul Satuan"])
 
     # ================= TAB 1: UPLOAD PDF =================
     with tab1:
-        st.markdown("### Ekstraksi dari File PDF")
+        st.markdown("### Ekstraksi Cerdas dari File PDF")
         uploaded_pdf = st.file_uploader("Upload Dokumen POD (TMS)", type=['pdf'])
-        if st.button("Proses PDF", type="primary", use_container_width=True) and uploaded_pdf:
-            with st.spinner('Memindai PDF...'):
+        if st.button("Proses Analisis PDF", type="primary", use_container_width=True) and uploaded_pdf:
+            with st.spinner('Memindai Dokumen...'):
                 pdf_bytes = uploaded_pdf.getvalue()
                 no_por, resi_list = process_pdf(pdf_bytes)
                 st.session_state.search_list = resi_list
                 st.session_state.por_global = no_por
-                st.session_state.bulk_data = None # Reset editor
+                st.session_state.bulk_data = None 
             if not resi_list: st.warning("Tidak ada Resi yang terdeteksi di PDF.")
 
     # ================= TAB 2: INPUT MASSAL (COPY-PASTE) =================
     with tab2:
-        st.markdown("### Input Resi / NPSN Massal")
-        st.caption("Kamu bisa copy-paste puluhan resi atau npsn langsung dari Excel ke kotak di bawah ini.")
-        text_massal = st.text_area("Paste Data Di Sini:", height=150, placeholder="Contoh:\n1009300902005830\n20251950\n1009200827170593...")
+        st.markdown("### Ekstraktor Data Massal")
+        st.caption("Salin ratusan resi/NPSN dari Excel, lalu tempel di kotak ini. Mesin akan mengekstrak otomatis.")
+        text_massal = st.text_area("Area Tempel (Paste) Data:", height=150, placeholder="Contoh baris:\n1009300902005830\n20251950\n...")
         
         col_btn1, col_btn2 = st.columns([1, 4])
         with col_btn1:
-            if st.button("Cari Data", type="primary", use_container_width=True):
+            if st.button("Temukan Data", type="primary", use_container_width=True):
                 extracted = extract_numbers(text_massal)
                 st.session_state.search_list = extracted
-                st.session_state.por_global = "" # Kosongkan karena tidak dari PDF
-                st.session_state.bulk_data = None # Reset editor
+                st.session_state.por_global = "" 
+                st.session_state.bulk_data = None 
 
-    # ================= LOGIKA PENGOLAHAN MASSAL (Tampil Jika Ada Pencarian) =================
+    # ================= LOGIKA PENGOLAHAN MASSAL (Global Edit) =================
     if st.session_state.search_list:
         st.markdown("---")
-        st.markdown("### ⚙️ Manajemen Data Massal")
         
-        # Filter DataFrame berdasarkan Resi ATAU NPSN
         mask = df_sheet[col_resi].isin(st.session_state.search_list)
-        if col_npsn:
-            mask = mask | df_sheet[col_npsn].isin(st.session_state.search_list)
+        if col_npsn: mask = mask | df_sheet[col_npsn].isin(st.session_state.search_list)
         
         matched_df = df_sheet[mask].copy()
         
         if not matched_df.empty:
-            st.success(f"🎯 Berhasil menemukan **{len(matched_df)}** data yang cocok di sistem!")
+            st.success(f"🎯 Mesin mengunci **{len(matched_df)}** data dari spreadsheet.")
             
-            # Deteksi Kolom Target
-            col_no_por = next((h for h in matched_df.columns if h.upper() in ['NOMOR PENYERAHAN', 'NO PENYERAHAN']), None)
-            col_status = 'STATUS' if 'STATUS' in matched_df.columns else next((h for h in matched_df.columns if h.upper() == 'STATUS'), None)
-            col_tgl = next((h for h in matched_df.columns if h.upper() in ['TANGGAL', 'TANGGAL POR']), None)
+            # Identifikasi Kolom Cerdas (Ambil yg paling kanan / sesuai Dropdown)
+            col_no_por, col_status, col_tgl = identify_columns(headers)
             
-            # Inisialisasi Data Default ke Session State pertama kali
             if st.session_state.bulk_data is None:
                 if col_no_por and st.session_state.por_global: matched_df[col_no_por] = st.session_state.por_global
                 if col_status: matched_df[col_status] = "Done"
@@ -189,58 +197,62 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                 st.session_state.bulk_data = matched_df
 
             # PANEL KONTROL GLOBAL (BULK EDIT)
-            with st.container():
-                st.markdown("<div style='background-color: #f0f2f6; padding: 15px; border-radius: 10px; margin-bottom: 20px;'>", unsafe_allow_html=True)
-                st.markdown("**🛠️ Terapkan Cepat ke Semua Baris (Global Edit)**")
-                col_b1, col_b2, col_b3, col_b4 = st.columns(4)
-                
-                with col_b1: set_por = st.text_input("No. Penyerahan", value=st.session_state.por_global)
-                with col_b2: set_status = st.selectbox("Status", ["Done", "Pending", "Return", ""])
-                with col_b3: set_date = st.date_input("Tanggal", datetime.today())
-                with col_b4:
-                    st.markdown("<br>", unsafe_allow_html=True) # Spacer
-                    if st.button("Terapkan ke Semua 👇", type="primary", use_container_width=True):
-                        if col_no_por: st.session_state.bulk_data[col_no_por] = set_por
-                        if col_status: st.session_state.bulk_data[col_status] = set_status
-                        if col_tgl: st.session_state.bulk_data[col_tgl] = set_date.strftime("%d-%b-%Y")
-                        st.rerun() # Refresh agar data editor terupdate
-                st.markdown("</div>", unsafe_allow_html=True)
+            st.markdown("<div style='background-color: #f8f9fa; padding: 20px; border-radius: 12px; border-left: 5px solid #ff4b2b; margin-bottom: 20px;'>", unsafe_allow_html=True)
+            st.markdown("#### ⚡ Terapkan Perubahan ke Semua Baris Sekaligus")
+            col_b1, col_b2, col_b3, col_b4 = st.columns(4)
+            
+            with col_b1: set_por = st.text_input("No. Penyerahan", value=st.session_state.por_global)
+            with col_b2: set_status = st.selectbox("Status", ["Done", "Pending", "Return", ""])
+            with col_b3: set_date = st.date_input("Tanggal", datetime.today())
+            with col_b4:
+                st.markdown("<br>", unsafe_allow_html=True) 
+                if st.button("Ubah Tabel di Bawah 👇", use_container_width=True):
+                    if col_no_por: st.session_state.bulk_data[col_no_por] = set_por
+                    if col_status: st.session_state.bulk_data[col_status] = set_status
+                    if col_tgl: st.session_state.bulk_data[col_tgl] = set_date.strftime("%d-%b-%Y")
+                    st.rerun() 
+            st.markdown("</div>", unsafe_allow_html=True)
 
             # TABEL EDITOR (Interaktif)
             display_cols = [c for c in st.session_state.bulk_data.columns if c != '_GS_ROW_NUM']
-            edited_df = st.data_editor(st.session_state.bulk_data[display_cols], use_container_width=True, height=400)
+            st.markdown("**Review Tabel Data:**")
+            edited_df = st.data_editor(st.session_state.bulk_data[display_cols], use_container_width=True, height=350, hide_index=True)
             
-            # TOMBOL SIMPAN FINAL
+            # TOMBOL SIMPAN FINAL (BATCH UPDATE O(1))
             st.markdown("<br>", unsafe_allow_html=True)
-            if st.button("💾 Simpan Semua ke Google Sheets", type="primary", use_container_width=True):
-                progress_bar = st.progress(0)
-                status_text = st.empty()
-                
-                try:
-                    total_rows = len(edited_df)
-                    for i, (index, row) in enumerate(edited_df.iterrows()):
-                        gs_row = st.session_state.bulk_data.loc[index, '_GS_ROW_NUM'] 
+            st.markdown("<div class='btn-save'>", unsafe_allow_html=True)
+            if st.button("🚀 SIMPAN SEMUA DATA KE GOOGLE SHEETS SEKARANG!", use_container_width=True):
+                with st.spinner("Mengirim paket data ke server Google secara serentak (Batch Update)..."):
+                    try:
+                        cells_to_update = []
+                        total_rows = len(edited_df)
                         
-                        for col_name in display_cols:
-                            col_idx = headers.index(col_name) + 1
-                            new_val = str(row[col_name]).strip()
-                            if new_val.lower() != 'nan':
-                                sheet.update_cell(int(gs_row), int(col_idx), new_val)
+                        # Menyiapkan Batch (Hanya 1 Request API)
+                        for index, row in edited_df.iterrows():
+                            gs_row = int(st.session_state.bulk_data.loc[index, '_GS_ROW_NUM']) 
+                            for col_name in display_cols:
+                                col_idx = headers.index(col_name) + 1
+                                new_val = str(row[col_name]).strip()
+                                if new_val.lower() == 'nan': new_val = ""
+                                cells_to_update.append(gspread.Cell(row=gs_row, col=col_idx, value=new_val))
                         
-                        progress_bar.progress((i + 1) / total_rows)
-                        status_text.text(f"🚀 Memproses {i+1} dari {total_rows} data...")
+                        # Eksekusi Tembakan Sekaligus
+                        sheet.update_cells(cells_to_update)
                         
-                    st.success(f"🎉 SUKSES! {total_rows} data telah diperbarui di Database.")
-                    st.balloons()
-                except Exception as e:
-                    st.error(f"Gagal menyimpan: {e}")
+                        st.success(f"🎉 LUAR BIASA! {total_rows} resi telah terekam di Google Sheets dalam satu detik.")
+                        st.balloons()
+                    except Exception as e:
+                        st.error(f"Gagal menyimpan ke server: {e}")
+            st.markdown("</div>", unsafe_allow_html=True)
+            st.info("💡 Pastikan selalu menekan tombol **SIMPAN** merah di atas setelah tabel terlihat benar.")
+
         else:
             st.warning("⚠️ Tidak ada data yang cocok dengan pencarian di database ini.")
 
 
     # ================= TAB 3: MANUAL TUNGGAL =================
     with tab3:
-        st.markdown("### Pencarian Satuan")
+        st.markdown("### Modul Pencarian Spesifik")
         search_single = st.text_input("🔍 Ketik Resi / NPSN:")
         
         if search_single:
@@ -277,10 +289,15 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                                 updated_data[key] = st.text_input(key, value=clean_val)
                                 
                     if st.form_submit_button("Simpan Perubahan Tunggal", type="primary"):
-                        with st.spinner("Menyimpan..."):
-                            for k, v in updated_data.items():
-                                col_idx = headers.index(k) + 1
-                                sheet.update_cell(int(gs_row_target), int(col_idx), str(v))
-                            st.success("✅ Data berhasil diperbarui!")
+                        with st.spinner("Memperbarui spesifik baris ini..."):
+                            try:
+                                cells_to_update = []
+                                for k, v in updated_data.items():
+                                    col_idx = headers.index(k) + 1
+                                    cells_to_update.append(gspread.Cell(row=int(gs_row_target), col=col_idx, value=str(v)))
+                                sheet.update_cells(cells_to_update)
+                                st.success("✅ Data berhasil diperbarui tanpa hambatan!")
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
             else:
                 st.error("Data tidak ditemukan.")
