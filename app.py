@@ -192,44 +192,41 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
             
             if st.session_state.bulk_data is None:
                 if col_no_por and st.session_state.por_global: matched_df[col_no_por] = st.session_state.por_global
-                if col_status: matched_df[col_status] = "Done"
+                if col_status: matched_df[col_status] = "DONE" # Harus kapital agar terbaca Google Sheets sbg Dropdown
                 if col_tgl: matched_df[col_tgl] = datetime.now().strftime("%d-%b-%Y")
                 st.session_state.bulk_data = matched_df
 
             # PANEL KONTROL GLOBAL (BULK EDIT)
             st.markdown("<div style='background-color: #f8f9fa; padding: 20px; border-radius: 12px; border-left: 5px solid #ff4b2b; margin-bottom: 20px;'>", unsafe_allow_html=True)
-            st.markdown("#### ⚡ Terapkan Perubahan ke Semua Baris Sekaligus")
+            st.markdown("#### ⚡ 1. Pengaturan Massal (Ubah POR/Status/Tanggal Sekaligus)")
             col_b1, col_b2, col_b3, col_b4 = st.columns(4)
             
             with col_b1: set_por = st.text_input("No. Penyerahan", value=st.session_state.por_global)
-            with col_b2: set_status = st.selectbox("Status", ["Done", "Pending", "Return", ""])
+            with col_b2: set_status = st.selectbox("Status", ["DONE", "PENDING", "RETURN", ""]) # Format Kapital
             with col_b3: set_date = st.date_input("Tanggal", datetime.today())
             with col_b4:
                 st.markdown("<br>", unsafe_allow_html=True) 
-                if st.button("Ubah Tabel di Bawah 👇", use_container_width=True):
+                if st.button("Terapkan ke Semua 👇", use_container_width=True):
                     if col_no_por: st.session_state.bulk_data[col_no_por] = set_por
                     if col_status: st.session_state.bulk_data[col_status] = set_status
                     if col_tgl: st.session_state.bulk_data[col_tgl] = set_date.strftime("%d-%b-%Y")
                     st.rerun() 
             st.markdown("</div>", unsafe_allow_html=True)
 
-            # TABEL EDITOR (Interaktif)
-            display_cols = [c for c in st.session_state.bulk_data.columns if c != '_GS_ROW_NUM']
-            st.markdown("**Review Tabel Data:**")
-            edited_df = st.data_editor(st.session_state.bulk_data[display_cols], use_container_width=True, height=350, hide_index=True)
+            # TOMBOL SIMPAN FINAL (DIPINDAHKAN KE ATAS)
+            st.markdown("#### 💾 2. Eksekusi Penyimpanan")
+            st.info("💡 Klik tombol merah di bawah ini JIKA tabel data sudah direview dan siap diekspor ke Google Sheets.")
             
-            # TOMBOL SIMPAN FINAL (BATCH UPDATE O(1))
-            st.markdown("<br>", unsafe_allow_html=True)
-            st.markdown("<div class='btn-save'>", unsafe_allow_html=True)
-            if st.button("🚀 SIMPAN SEMUA DATA KE GOOGLE SHEETS SEKARANG!", use_container_width=True):
+            if st.button("🚀 SIMPAN SEMUA DATA KE GOOGLE SHEETS SEKARANG!", type="primary", use_container_width=True):
                 with st.spinner("Mengirim paket data ke server Google secara serentak (Batch Update)..."):
                     try:
                         cells_to_update = []
-                        total_rows = len(edited_df)
+                        total_rows = len(st.session_state.bulk_data)
+                        display_cols = [c for c in st.session_state.bulk_data.columns if c != '_GS_ROW_NUM']
                         
                         # Menyiapkan Batch (Hanya 1 Request API)
-                        for index, row in edited_df.iterrows():
-                            gs_row = int(st.session_state.bulk_data.loc[index, '_GS_ROW_NUM']) 
+                        for index, row in st.session_state.bulk_data.iterrows():
+                            gs_row = int(row['_GS_ROW_NUM']) 
                             for col_name in display_cols:
                                 col_idx = headers.index(col_name) + 1
                                 new_val = str(row[col_name]).strip()
@@ -243,8 +240,16 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                         st.balloons()
                     except Exception as e:
                         st.error(f"Gagal menyimpan ke server: {e}")
-            st.markdown("</div>", unsafe_allow_html=True)
-            st.info("💡 Pastikan selalu menekan tombol **SIMPAN** merah di atas setelah tabel terlihat benar.")
+            st.markdown("<br>", unsafe_allow_html=True)
+
+            # TABEL EDITOR (Interaktif)
+            st.markdown("#### 📝 3. Review & Edit Manual Tabel Data")
+            st.caption("Kamu bebas mengubah, menghapus, atau mengetik alamat langsung di dalam tabel ini. Perubahanmu di sini tidak akan ter-reset meskipun ada tombol yang diklik.")
+            display_cols = [c for c in st.session_state.bulk_data.columns if c != '_GS_ROW_NUM']
+            edited_df = st.data_editor(st.session_state.bulk_data[display_cols], use_container_width=True, height=450, hide_index=True)
+            
+            # KUNCI: Sinkronisasi memori (Cache Sync) agar manual edit tidak hilang
+            st.session_state.bulk_data[display_cols] = edited_df[display_cols]
 
         else:
             st.warning("⚠️ Tidak ada data yang cocok dengan pencarian di database ini.")
@@ -275,7 +280,7 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                         
                         with col_a if i % 2 == 0 else col_b:
                             if key.upper() == 'STATUS':
-                                options = ["", "Done", "Pending", "Return"]
+                                options = ["DONE", "PENDING", "RETURN", ""] # Format Kapital
                                 updated_data[key] = st.selectbox(key, options, index=options.index(val) if val in options else 0)
                             elif key.upper() in ['TANGGAL', 'TANGGAL POR']:
                                 try:
