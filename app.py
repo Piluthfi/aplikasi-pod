@@ -24,9 +24,9 @@ st.markdown("""
     .main-header h1 { color: white; margin: 0; font-size: 2.5rem; text-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
     .main-header p { color: #e0e0e0; margin: 5px 0 0 0; font-size: 1.1rem; }
     
-    /* Tombol Simpan Raksasa (Pulse Effect) */
-    .btn-save>button { background: linear-gradient(90deg, #ff416c, #ff4b2b) !important; color: white !important; font-size: 1.2rem !important; padding: 15px !important; box-shadow: 0 0 15px rgba(255, 65, 108, 0.4); animation: pulse 2s infinite; }
-    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 65, 108, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(255, 65, 108, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 65, 108, 0); } }
+    /* Tombol Simpan Raksasa HIJAU (Pulse Effect) */
+    .btn-save>button { background: linear-gradient(90deg, #11998e, #38ef7d) !important; color: white !important; font-size: 1.2rem !important; padding: 15px !important; box-shadow: 0 0 15px rgba(56, 239, 125, 0.5); animation: pulse-green 2s infinite; border: none; }
+    @keyframes pulse-green { 0% { box-shadow: 0 0 0 0 rgba(56, 239, 125, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(56, 239, 125, 0); } 100% { box-shadow: 0 0 0 0 rgba(56, 239, 125, 0); } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -146,7 +146,8 @@ else:
 # --- PROSES UTAMA ---
 if df_sheet is not None and not df_sheet.empty and col_resi:
     
-    tab1, tab2, tab3 = st.tabs(["📄 Modul Auto PDF", "📋 Modul Massal (Copy-Paste)", "✏️ Modul Satuan"])
+    # MODUL DIGABUNGKAN MENJADI 2 TABS
+    tab1, tab2 = st.tabs(["📄 Modul Auto PDF", "🔍 Modul Cari & Edit (Satuan/Massal)"])
 
     # ================= TAB 1: UPLOAD PDF =================
     with tab1:
@@ -161,11 +162,11 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                 st.session_state.bulk_data = None 
             if not resi_list: st.warning("Tidak ada Resi yang terdeteksi di PDF.")
 
-    # ================= TAB 2: INPUT MASSAL (COPY-PASTE) =================
+    # ================= TAB 2: INPUT SATUAN / MASSAL =================
     with tab2:
-        st.markdown("### Ekstraktor Data Massal")
-        st.caption("Salin ratusan resi/NPSN dari Excel, lalu tempel di kotak ini. Mesin akan mengekstrak otomatis.")
-        text_massal = st.text_area("Area Tempel (Paste) Data:", height=150, placeholder="Contoh baris:\n1009300902005830\n20251950\n...")
+        st.markdown("### Mesin Pencari Data (Fleksibel)")
+        st.caption("Kamu bisa mengetik **1 nomor resi/NPSN**, atau mem-paste **ratusan baris** sekaligus dari Excel. Mesin akan mendeteksinya secara otomatis.")
+        text_massal = st.text_area("Ketik / Paste Data Di Sini:", height=150, placeholder="Contoh 1 data: 1009300902005830\nContoh banyak: Paste langsung dari excel...")
         
         col_btn1, col_btn2 = st.columns([1, 4])
         with col_btn1:
@@ -175,7 +176,7 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                 st.session_state.por_global = "" 
                 st.session_state.bulk_data = None 
 
-    # ================= LOGIKA PENGOLAHAN MASSAL (Global Edit) =================
+    # ================= LOGIKA PENGOLAHAN (BERLAKU UNTUK KEDUA TAB) =================
     if st.session_state.search_list:
         st.markdown("---")
         
@@ -187,22 +188,22 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
         if not matched_df.empty:
             st.success(f"🎯 Mesin mengunci **{len(matched_df)}** data dari spreadsheet.")
             
-            # Identifikasi Kolom Cerdas (Ambil yg paling kanan / sesuai Dropdown)
+            # Identifikasi Kolom Cerdas
             col_no_por, col_status, col_tgl = identify_columns(headers)
             
             if st.session_state.bulk_data is None:
                 if col_no_por and st.session_state.por_global: matched_df[col_no_por] = st.session_state.por_global
-                if col_status: matched_df[col_status] = "DONE" # Harus kapital agar terbaca Google Sheets sbg Dropdown
+                if col_status: matched_df[col_status] = "DONE" # Kapital untuk Dropdown
                 if col_tgl: matched_df[col_tgl] = datetime.now().strftime("%d-%b-%Y")
                 st.session_state.bulk_data = matched_df
 
-            # PANEL KONTROL GLOBAL (BULK EDIT)
-            st.markdown("<div style='background-color: #f8f9fa; padding: 20px; border-radius: 12px; border-left: 5px solid #ff4b2b; margin-bottom: 20px;'>", unsafe_allow_html=True)
-            st.markdown("#### ⚡ 1. Pengaturan Massal (Ubah POR/Status/Tanggal Sekaligus)")
+            # 1. PENGATURAN CEPAT
+            st.markdown("<div style='background-color: #f8f9fa; padding: 20px; border-radius: 12px; border-left: 5px solid #0b5394; margin-bottom: 20px;'>", unsafe_allow_html=True)
+            st.markdown("#### ⚡ 1. Pengaturan Cepat (Ubah Serentak)")
             col_b1, col_b2, col_b3, col_b4 = st.columns(4)
             
             with col_b1: set_por = st.text_input("No. Penyerahan", value=st.session_state.por_global)
-            with col_b2: set_status = st.selectbox("Status", ["DONE", "PENDING", "RETURN", ""]) # Format Kapital
+            with col_b2: set_status = st.selectbox("Status", ["DONE", "PENDING", "RETURN", ""]) 
             with col_b3: set_date = st.date_input("Tanggal", datetime.today())
             with col_b4:
                 st.markdown("<br>", unsafe_allow_html=True) 
@@ -213,11 +214,12 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                     st.rerun() 
             st.markdown("</div>", unsafe_allow_html=True)
 
-            # TOMBOL SIMPAN FINAL (DIPINDAHKAN KE ATAS)
+            # 2. TOMBOL EKSPOR HIJAU (DIPOSISIKAN IDEAL DI ATAS TABEL)
             st.markdown("#### 💾 2. Eksekusi Penyimpanan")
-            st.info("💡 Klik tombol merah di bawah ini JIKA tabel data sudah direview dan siap diekspor ke Google Sheets.")
+            st.info("💡 Klik tombol **HIJAU** di bawah ini untuk menyimpan perubahan ke Google Sheets.")
             
-            if st.button("🚀 SIMPAN SEMUA DATA KE GOOGLE SHEETS SEKARANG!", type="primary", use_container_width=True):
+            st.markdown("<div class='btn-save'>", unsafe_allow_html=True)
+            if st.button("🚀 SIMPAN DATA KE GOOGLE SHEETS", use_container_width=True):
                 with st.spinner("Mengirim paket data ke server Google secara serentak (Batch Update)..."):
                     try:
                         cells_to_update = []
@@ -240,11 +242,11 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
                         st.balloons()
                     except Exception as e:
                         st.error(f"Gagal menyimpan ke server: {e}")
-            st.markdown("<br>", unsafe_allow_html=True)
+            st.markdown("</div><br>", unsafe_allow_html=True)
 
-            # TABEL EDITOR (Interaktif)
-            st.markdown("#### 📝 3. Review & Edit Manual Tabel Data")
-            st.caption("Kamu bebas mengubah, menghapus, atau mengetik alamat langsung di dalam tabel ini. Perubahanmu di sini tidak akan ter-reset meskipun ada tombol yang diklik.")
+            # 3. TABEL EDITOR 
+            st.markdown("#### 📝 3. Review & Edit Tabel Data")
+            st.caption("Ubah data manual langsung di dalam sel tabel. (👆 Scroll sedikit ke atas untuk menyimpan jika sudah selesai)")
             display_cols = [c for c in st.session_state.bulk_data.columns if c != '_GS_ROW_NUM']
             edited_df = st.data_editor(st.session_state.bulk_data[display_cols], use_container_width=True, height=450, hide_index=True)
             
@@ -253,56 +255,3 @@ if df_sheet is not None and not df_sheet.empty and col_resi:
 
         else:
             st.warning("⚠️ Tidak ada data yang cocok dengan pencarian di database ini.")
-
-
-    # ================= TAB 3: MANUAL TUNGGAL =================
-    with tab3:
-        st.markdown("### Modul Pencarian Spesifik")
-        search_single = st.text_input("🔍 Ketik Resi / NPSN:")
-        
-        if search_single:
-            mask_single = df_sheet[col_resi].str.contains(search_single.strip(), case=False, na=False)
-            if col_npsn: mask_single = mask_single | df_sheet[col_npsn].str.contains(search_single.strip(), case=False, na=False)
-            
-            result_df = df_sheet[mask_single]
-            
-            if not result_df.empty:
-                st.info(f"**Ditemukan {len(result_df)} data:**")
-                
-                with st.form("form_manual_update"):
-                    row_data = result_df.iloc[0].to_dict()
-                    gs_row_target = row_data['_GS_ROW_NUM']
-                    updated_data = {}
-                    
-                    col_a, col_b = st.columns(2)
-                    for i, (key, val) in enumerate(row_data.items()):
-                        if key == '_GS_ROW_NUM': continue
-                        
-                        with col_a if i % 2 == 0 else col_b:
-                            if key.upper() == 'STATUS':
-                                options = ["DONE", "PENDING", "RETURN", ""] # Format Kapital
-                                updated_data[key] = st.selectbox(key, options, index=options.index(val) if val in options else 0)
-                            elif key.upper() in ['TANGGAL', 'TANGGAL POR']:
-                                try:
-                                    def_date = datetime.strptime(str(val), "%d-%b-%Y") if val else datetime.today()
-                                except:
-                                    def_date = datetime.today()
-                                selected_date = st.date_input(key, def_date)
-                                updated_data[key] = selected_date.strftime("%d-%b-%Y")
-                            else:
-                                clean_val = "" if pd.isna(val) else str(val)
-                                updated_data[key] = st.text_input(key, value=clean_val)
-                                
-                    if st.form_submit_button("Simpan Perubahan Tunggal", type="primary"):
-                        with st.spinner("Memperbarui spesifik baris ini..."):
-                            try:
-                                cells_to_update = []
-                                for k, v in updated_data.items():
-                                    col_idx = headers.index(k) + 1
-                                    cells_to_update.append(gspread.Cell(row=int(gs_row_target), col=col_idx, value=str(v)))
-                                sheet.update_cells(cells_to_update)
-                                st.success("✅ Data berhasil diperbarui tanpa hambatan!")
-                            except Exception as e:
-                                st.error(f"Gagal menyimpan: {e}")
-            else:
-                st.error("Data tidak ditemukan.")
